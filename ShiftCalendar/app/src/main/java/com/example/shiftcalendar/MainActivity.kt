@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -119,7 +121,23 @@ fun CalendarScreen(s: Settings, ym: YearMonth, onYm: (YearMonth) -> Unit, onSett
     var showPicker by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 36.dp)) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+        Column(
+            Modifier.weight(1f)
+                .pointerInput(ym) {
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragCancel = { total = 0f },
+                        onDragEnd = {
+                            if (total < -120f) onYm(ym.plusMonths(1))
+                            else if (total > 120f) onYm(ym.minusMonths(1))
+                            total = 0f
+                        },
+                        onHorizontalDrag = { _, dx -> total += dx }
+                    )
+                }
+                .verticalScroll(rememberScrollState())
+        ) {
             Box(Modifier.fillMaxWidth().glass().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                 Text("Календарь смен", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
