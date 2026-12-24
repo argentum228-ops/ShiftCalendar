@@ -20,9 +20,9 @@ data class Settings(
     val customOff: Int = 2,
     val startEpochDay: Long = LocalDate.now().toEpochDay(),
     val firstShift: Int = 1,
-    val type: ShiftType = ShiftType.DAY
+    val type: ShiftType = ShiftType.DAY,
+    val bg: Int = 0xFFB8C4E0.toInt()
 ) {
-    /** Чередующиеся блоки: рабочие, выходные, рабочие, выходные... */
     fun blocks(): List<Int> = when (scheme) {
         "2/2" -> listOf(2, 2)
         "2/3" -> listOf(2, 3)
@@ -60,7 +60,8 @@ class SettingsStore(ctx: Context) {
             startEpochDay = sp.getLong("start", d.startEpochDay),
             firstShift = sp.getInt("first", d.firstShift),
             type = runCatching { ShiftType.valueOf(sp.getString("type", "DAY")!!) }
-                .getOrDefault(ShiftType.DAY)
+                .getOrDefault(ShiftType.DAY),
+            bg = sp.getInt("bg", d.bg)
         )
     }
 
@@ -72,6 +73,7 @@ class SettingsStore(ctx: Context) {
             .putLong("start", s.startEpochDay)
             .putInt("first", s.firstShift)
             .putString("type", s.type.name)
+            .putInt("bg", s.bg)
             .apply()
     }
 }
