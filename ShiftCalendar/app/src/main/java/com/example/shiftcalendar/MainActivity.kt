@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -117,7 +118,7 @@ fun CalendarScreen(s: Settings, ym: YearMonth, onYm: (YearMonth) -> Unit, onSett
     val today = LocalDate.now()
     var showPicker by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 36.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Box(Modifier.fillMaxWidth().glass().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                 Text("Календарь смен", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -129,19 +130,12 @@ fun CalendarScreen(s: Settings, ym: YearMonth, onYm: (YearMonth) -> Unit, onSett
                 }
             }
             Spacer(Modifier.height(6.dp))
-            val offset = ym.atDay(1).dayOfWeek.value - 1
-            val len = ym.lengthOfMonth()
-            val rows = (offset + len + 6) / 7
-            for (r in 0 until rows) {
+            val gridStart = ym.atDay(1).minusDays((ym.atDay(1).dayOfWeek.value - 1).toLong())
+            for (r in 0 until 6) {
                 Row(Modifier.fillMaxWidth()) {
                     for (c in 0..6) {
-                        val day = r * 7 + c - offset + 1
-                        if (day in 1..len) {
-                            val date = ym.atDay(day)
-                            DayCell(day, s.cellFor(date), date == today)
-                        } else {
-                            Spacer(Modifier.weight(1f).aspectRatio(0.8f))
-                        }
+                        val date = gridStart.plusDays((r * 7 + c).toLong())
+                        DayCell(date.dayOfMonth, s.cellFor(date), date == today, date.month == ym.month)
                     }
                 }
             }
@@ -202,7 +196,7 @@ fun MonthPicker(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -
 }
 
 @Composable
-fun RowScope.DayCell(day: Int, cell: Cell, isToday: Boolean) {
+fun RowScope.DayCell(day: Int, cell: Cell, isToday: Boolean, inMonth: Boolean) {
     val shape = RoundedCornerShape(10.dp)
     val bg = when (cell) {
         Cell.DAY -> DAY_COLOR
@@ -214,15 +208,19 @@ fun RowScope.DayCell(day: Int, cell: Cell, isToday: Boolean) {
         Cell.NIGHT -> NIGHT_INK
         Cell.OFF -> INK.copy(alpha = 0.7f)
     }
-    Box(
-        Modifier.weight(1f).aspectRatio(0.8f).padding(2.dp).clip(shape).background(bg)
-            .then(if (isToday) Modifier.border(2.dp, Color.Black, shape) else Modifier)
+    Column(
+        Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
+            .alpha(if (inMonth) 1f else 0.4f)
+            .clip(shape).background(bg)
+            .then(if (isToday && inMonth) Modifier.border(2.dp, Color.Black, shape) else Modifier),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(day.toString(), Modifier.align(Alignment.TopCenter).padding(top = 4.dp), color = ink, fontWeight = FontWeight.Bold)
+        Text(day.toString(), color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         when (cell) {
-            Cell.DAY -> SunIcon(18.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
-            Cell.NIGHT -> MoonIcon(18.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp))
-            Cell.OFF -> {}
+            Cell.DAY -> SunIcon(14.dp, ink, Modifier.padding(top = 3.dp))
+            Cell.NIGHT -> MoonIcon(14.dp, ink, Modifier.padding(top = 3.dp))
+            Cell.OFF -> Spacer(Modifier.height(17.dp))
         }
     }
 }
