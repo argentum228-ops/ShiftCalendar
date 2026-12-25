@@ -72,6 +72,8 @@ data class Settings(
             val text = if (scheme == "custom") custom else preset.fixed
             return parseBlocks(text).flatMap { (s, n) -> List(n) { s } }.ifEmpty { listOf(Shift.OFF) }
         }
+        // на пятидневке ночных смен нет
+        val type = if (scheme == "5/2") ShiftType.DAY else this.type
         var b = preset.blocks
         // чтобы при чередовании блоками появились ночные
         if (type == ShiftType.BLOCKS && (b.size / 2) % 2 == 1) b = b + b
