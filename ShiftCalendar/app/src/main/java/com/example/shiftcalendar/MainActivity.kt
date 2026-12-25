@@ -368,20 +368,32 @@ fun RowScope.DayCell(
             .clip(shape).background(colorOf(cell))
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
     ) {
-        if (holiday) Box(Modifier.matchParentSize().border(3.5.dp, GOLD, shape))
-        if (isToday && inMonth) {
-            val (outer, inner) = todayRing(cell)
-            val gap = if (holiday) 3.5.dp else 0.dp
-            Box(Modifier.matchParentSize().padding(gap).border(3.dp, outer, RoundedCornerShape(8.dp)))
-            Box(Modifier.matchParentSize().padding(gap + 3.dp).border(1.dp, inner, RoundedCornerShape(6.dp)))
+        val current = isToday && inMonth
+        val both = current && holiday
+        if (holiday) {
+            Box(
+                Modifier.matchParentSize().padding(if (both) 4.dp else 0.dp)
+                    .border(if (both) 3.dp else 3.5.dp, GOLD, RoundedCornerShape(if (both) 7.dp else 10.dp))
+            )
         }
-        val numberPlace = if (holiday) Modifier.align(Alignment.TopCenter).padding(top = 3.dp)
+        if (current) {
+            val (outer, inner) = todayRing(cell)
+            Box(Modifier.matchParentSize().border(3.dp, outer, shape))
+            Box(Modifier.matchParentSize().padding(3.dp).border(1.dp, inner, RoundedCornerShape(7.dp)))
+        }
+        val numberPlace = if (holiday) Modifier.align(Alignment.TopCenter).padding(top = if (both) 7.dp else 3.dp)
         else if (cell == Shift.OFF) Modifier.align(Alignment.Center)
         else Modifier.align(Alignment.TopCenter).padding(top = 7.dp)
-        Text(day.toString(), numberPlace, color = ink, fontWeight = FontWeight.Bold, fontSize = if (holiday) 12.sp else 15.sp)
-        if (holiday) Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = 15.sp)
-        ShiftIcon(cell, if (holiday) 11.dp else 14.dp, ink,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = if (holiday) 4.dp else 7.dp))
+        Text(
+            day.toString(), numberPlace, color = ink, fontWeight = FontWeight.Bold,
+            fontSize = if (both) 11.sp else if (holiday) 12.sp else 15.sp,
+            lineHeight = if (holiday) 13.sp else 18.sp
+        )
+        if (holiday) Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = if (both) 11.sp else 15.sp)
+        ShiftIcon(
+            cell, if (both) 9.dp else if (holiday) 11.dp else 14.dp, ink,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = if (both) 8.dp else if (holiday) 4.dp else 7.dp)
+        )
     }
 }
 
@@ -510,7 +522,14 @@ fun TimeEditor(s: Settings, onChange: (Settings) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorPicker(bg: Int, onBg: (Int) -> Unit) {
-    val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(bg, it) }
+    fun toHsv(color: Int) = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
+    var hsv by remember { mutableStateOf(toHsv(bg)) }
+    fun move(index: Int, value: Float) {
+        val next = hsv.copyOf()
+        next[index] = value
+        hsv = next
+        onBg(android.graphics.Color.HSVToColor(next))
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PRESETS.forEach { p ->
             val c = Color(p)
@@ -518,20 +537,17 @@ fun ColorPicker(bg: Int, onBg: (Int) -> Unit) {
             Box(
                 Modifier.size(38.dp).clip(CircleShape).background(c)
                     .border(if (selected) 3.dp else 1.dp, if (selected) Color.Black else Color.White, CircleShape)
-                    .clickable { onBg(c.toArgb()) }
+                    .clickable { hsv = toHsv(c.toArgb()); onBg(c.toArgb()) }
             )
         }
     }
     Spacer(Modifier.height(8.dp))
     Text("Оттенок", fontSize = 13.sp)
-    Slider(value = hsv[0], valueRange = 0f..360f,
-        onValueChange = { onBg(android.graphics.Color.HSVToColor(floatArrayOf(it, hsv[1], hsv[2]))) })
+    Slider(value = hsv[0], valueRange = 0f..359f, onValueChange = { move(0, it) })
     Text("Насыщенность", fontSize = 13.sp)
-    Slider(value = hsv[1], valueRange = 0f..1f,
-        onValueChange = { onBg(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], it, hsv[2]))) })
+    Slider(value = hsv[1], valueRange = 0f..1f, onValueChange = { move(1, it) })
     Text("Яркость", fontSize = 13.sp)
-    Slider(value = hsv[2], valueRange = 0f..1f,
-        onValueChange = { onBg(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], it))) })
+    Slider(value = hsv[2], valueRange = 0f..1f, onValueChange = { move(2, it) })
 }
 
 @Composable
