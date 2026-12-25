@@ -72,6 +72,7 @@ private val DAY_INK = Color(0xFF3B2300)
 private val NIGHT_COLOR = Color(0xFF14224F)
 private val NIGHT_INK = Color(0xFFFFF1C2)
 private val LocalToday = compositionLocalOf { LocalDate.now() }
+private val LocalDaysOff = compositionLocalOf { emptySet<Long>() }
 private val YM_SAVER = Saver<YearMonth, String>(save = { it.toString() }, restore = { YearMonth.parse(it) })
 
 private fun colorOf(s: Shift) = when (s) {
@@ -175,7 +176,18 @@ fun App(store: SettingsStore) {
         c.isAppearanceLightNavigationBars = light
     }
     val change: (Settings) -> Unit = { s = it; store.save(it) }
-    CompositionLocalProvider(LocalContentColor provides INK, LocalToday provides today) {
+    var daysOff by remember {
+        mutableStateOf(ui.getStringSet("daysOff", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet())
+    }
+    val toggleDayOff: (LocalDate) -> Unit = { d ->
+        val key = d.toEpochDay()
+        daysOff = if (key in daysOff) daysOff - key
+        else if (s.cellFor(d) != Shift.OFF) daysOff + key
+        else daysOff
+        ui.edit().putStringSet("daysOff", daysOff.map { it.toString() }.toSet()).apply()
+    }
+    CompositionLocalProvider(LocalContentColor provides INK, LocalToday provides today,
+        LocalDaysOff provides if (onboarded) daysOff else emptySet()) {
         Box(Modifier.fillMaxSize().background(bg)) {
             if (!onboarded) {
                 OnboardingScreen(s, change, ym, { ym = it }) { start ->
@@ -191,7 +203,7 @@ fun App(store: SettingsStore) {
                     onboarded = false
                 })
             } else {
-                CalendarScreen(s, ym, { ym = it }) { showSettings = true }
+                CalendarScreen(s, ym, { ym = it }, toggleDayOff) { showSettings = true }
             }
         }
     }
@@ -206,10 +218,27 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, fontSize: TextUnit 
 }
 
 @Composable
-fun CalendarScreen(s: Settings, ym: YearMonth, onYm: (YearMonth) -> Unit, onSettings: () -> Unit) {
-    CalendarFrame("Календарь смен", ym, onYm, { s.cellFor(it) }, null, s, s.cycle().filter { it != Shift.OFF }.distinct()) {
+fun CalendarScreen(
+    s: Settings,
+    ym: YearMonth,
+    onYm: (YearMonth) -> Unit,
+    onDayOff: (LocalDate) -> Unit,
+    onSettings: () -> Unit
+) {
+    var picking by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = picking) { picking = false }
+    CalendarFrame(
+        if (picking) "Нажми на смену для выходного" else "Календарь смен",
+        ym, onYm, { s.cellFor(it) }, if (picking) onDayOff else null,
+        s, s.cycle().filter { it != Shift.OFF }.distinct()
+    ) {
         Spacer(Modifier.height(8.dp))
-        GlassButton("Настройки", Modifier.fillMaxWidth(), onClick = onSettings)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassButton(if (picking) "Готово" else "Выбрать выходной", Modifier.weight(1f), fontSize = 14.sp) {
+                picking = !picking
+            }
+            GlassButton("Настройки", Modifier.weight(1f), fontSize = 14.sp, onClick = onSettings)
+        }
     }
 }
 
@@ -302,6 +331,7 @@ fun CalendarFrame(
 @Composable
 fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Shift, onDayClick: ((LocalDate) -> Unit)?) {
     val today = LocalToday.current
+    val daysOff = LocalDaysOff.current
     val gridStart = ym.atDay(1).minusDays((ym.atDay(1).dayOfWeek.value - 1).toLong())
     Column(Modifier.fillMaxWidth()) {
         for (r in 0 until 6) {
@@ -309,7 +339,7 @@ fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Shift, onDayClick: ((LocalDa
                 for (c in 0..6) {
                     val date = gridStart.plusDays((r * 7 + c).toLong())
                     val click: (() -> Unit)? = if (onDayClick == null) null else ({ onDayClick(date) })
-                    DayCell(date.dayOfMonth, cellOf(date), date == today, date.month == ym.month, click, isHoliday(date))
+                    DayCell(date.dayOfMonth, cellOf(date), date == today, date.month == ym.month, click, isHoliday(date), date.toEpochDay() in daysOff)
                 }
             }
         }
@@ -358,8 +388,13 @@ fun RowScope.DayCell(
     isToday: Boolean,
     inMonth: Boolean,
     onClick: (() -> Unit)? = null,
-    holiday: Boolean = false
+    holiday: Boolean = false,
+    bed: Boolean = false
 ) {
+    // взятый выходной выглядит как выходной с золотой рамкой
+    val cell = if (bed) Shift.OFF else cell
+    val emoji = if (bed) "\uD83D\uDECF\uFE0F" else "\uD83C\uDF89"
+    val holiday = holiday || bed
     val shape = RoundedCornerShape(10.dp)
     val ink = inkOf(cell)
     Box(
@@ -372,14 +407,14 @@ fun RowScope.DayCell(
         val both = current && holiday
         if (holiday) {
             Box(
-                Modifier.matchParentSize().padding(if (both) 4.dp else 0.dp)
+                Modifier.matchParentSize().padding(if (both) 3.dp else 0.dp)
                     .border(if (both) 3.dp else 3.5.dp, GOLD, RoundedCornerShape(if (both) 7.dp else 10.dp))
             )
         }
         if (current) {
             val (outer, inner) = todayRing(cell)
             Box(Modifier.matchParentSize().border(3.dp, outer, shape))
-            Box(Modifier.matchParentSize().padding(3.dp).border(1.dp, inner, RoundedCornerShape(7.dp)))
+            if (!holiday) Box(Modifier.matchParentSize().padding(3.dp).border(1.dp, inner, RoundedCornerShape(7.dp)))
         }
         val numberPlace = if (holiday) Modifier.align(Alignment.TopCenter).padding(top = if (both) 7.dp else 3.dp)
         else if (cell == Shift.OFF) Modifier.align(Alignment.Center)
@@ -389,7 +424,7 @@ fun RowScope.DayCell(
             fontSize = if (both) 11.sp else if (holiday) 12.sp else 15.sp,
             lineHeight = if (holiday) 13.sp else 18.sp
         )
-        if (holiday) Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = if (both) 11.sp else 15.sp)
+        if (holiday) Text(emoji, Modifier.align(Alignment.Center), fontSize = if (both) 11.sp else 15.sp)
         ShiftIcon(
             cell, if (both) 9.dp else if (holiday) 11.dp else 14.dp, ink,
             Modifier.align(Alignment.BottomCenter).padding(bottom = if (both) 8.dp else if (holiday) 4.dp else 7.dp)
@@ -664,7 +699,6 @@ fun OnboardingScreen(
 @Composable
 fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit, onRedo: () -> Unit) {
     var showPicker by remember { mutableStateOf(false) }
-    val maxFirst = s.workCount().coerceAtLeast(1)
     val dateText = LocalDate.ofEpochDay(s.startEpochDay)
         .format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("ru")))
 
@@ -676,9 +710,6 @@ fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit
 
         GlassSection("График") { SchemePicker(s, onChange) }
         GlassSection("Дата старта цикла") { GlassButton(dateText) { showPicker = true } }
-        GlassSection("Какая по счёту смена цикла в эту дату") {
-            Stepper("Номер смены", s.firstShift.coerceIn(1, maxFirst), 1..maxFirst) { onChange(s.copy(firstShift = it)) }
-        }
         GlassSection("Тип смен") { TypePicker(s, onChange) }
         GlassSection("Время смен") { TimeEditor(s, onChange) }
         GlassSection("Цвет фона") { ColorPicker(s.bg) { onChange(s.copy(bg = it)) } }
@@ -699,7 +730,7 @@ fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit
                 TextButton(onClick = {
                     st.selectedDateMillis?.let {
                         val d = Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()
-                        onChange(s.copy(startEpochDay = d.toEpochDay()))
+                        onChange(s.copy(startEpochDay = d.toEpochDay(), firstShift = 1))
                     }
                     showPicker = false
                 }) { Text("ОК") }
