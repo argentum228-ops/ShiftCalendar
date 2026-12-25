@@ -5,6 +5,12 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.toMutableStateList
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.tween
@@ -65,6 +71,33 @@ private val DAY_COLOR = Color(0xFFFFB03B)
 private val DAY_INK = Color(0xFF3B2300)
 private val NIGHT_COLOR = Color(0xFF14224F)
 private val NIGHT_INK = Color(0xFFFFF1C2)
+private val LocalToday = compositionLocalOf { LocalDate.now() }
+private val YM_SAVER = Saver<YearMonth, String>(save = { it.toString() }, restore = { YearMonth.parse(it) })
+
+private fun colorOf(s: Shift) = when (s) {
+    Shift.DAY -> DAY_COLOR
+    Shift.NIGHT, Shift.NIGHT8 -> NIGHT_COLOR
+    Shift.MORNING -> Color(0xFFFFE066)
+    Shift.EVENING -> Color(0xFF7E57C2)
+    Shift.FULL -> Color(0xFFC62828)
+    Shift.OFF -> Color.White.copy(alpha = 0.35f)
+}
+
+private fun inkOf(s: Shift) = when (s) {
+    Shift.DAY, Shift.MORNING -> DAY_INK
+    Shift.NIGHT, Shift.NIGHT8 -> NIGHT_INK
+    Shift.EVENING, Shift.FULL -> Color.White
+    Shift.OFF -> INK.copy(alpha = 0.7f)
+}
+
+/** Обводка «сегодня»: свой контрастный цвет для каждого фона ячейки. */
+private fun todayRing(s: Shift): Pair<Color, Color> = when (s) {
+    Shift.DAY, Shift.MORNING -> Color(0xFFD50000) to Color.White
+    Shift.NIGHT, Shift.NIGHT8 -> Color(0xFF00E5FF) to Color.White
+    Shift.EVENING -> Color(0xFFC6FF00) to Color.Black
+    Shift.FULL -> Color.White to Color.Black
+    Shift.OFF -> Color(0xFF6200EA) to Color.White
+}
 // Полированное металлическое золото
 private val GOLD = Brush.linearGradient(
     0.00f to Color(0xFF8C6A12),
@@ -125,8 +158,11 @@ fun App(store: SettingsStore) {
     val ui = remember { ctx.getSharedPreferences("shift_ui", Context.MODE_PRIVATE) }
     var onboarded by remember { mutableStateOf(ui.getBoolean("onboarded", false)) }
     var s by remember { mutableStateOf(store.load()) }
-    var showSettings by remember { mutableStateOf(false) }
-    var ym by remember { mutableStateOf(YearMonth.now()) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var ym by rememberSaveable(stateSaver = YM_SAVER) { mutableStateOf(YearMonth.now()) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) { while (true) { today = LocalDate.now(); delay(15_000) } }
+    BackHandler(enabled = onboarded && showSettings) { showSettings = false }
     val bg = Color(s.bg)
     val view = LocalView.current
     SideEffect {
@@ -139,7 +175,7 @@ fun App(store: SettingsStore) {
         c.isAppearanceLightNavigationBars = light
     }
     val change: (Settings) -> Unit = { s = it; store.save(it) }
-    CompositionLocalProvider(LocalContentColor provides INK) {
+    CompositionLocalProvider(LocalContentColor provides INK, LocalToday provides today) {
         Box(Modifier.fillMaxSize().background(bg)) {
             if (!onboarded) {
                 OnboardingScreen(s, change, ym, { ym = it }) { start ->
@@ -171,7 +207,7 @@ fun GlassButton(text: String, modifier: Modifier = Modifier, fontSize: TextUnit 
 
 @Composable
 fun CalendarScreen(s: Settings, ym: YearMonth, onYm: (YearMonth) -> Unit, onSettings: () -> Unit) {
-    CalendarFrame("Календарь смен", ym, onYm, { s.cellFor(it) }, null) {
+    CalendarFrame("Календарь смен", ym, onYm, { s.cellFor(it) }, null, s, s.cycle().filter { it != Shift.OFF }.distinct()) {
         Spacer(Modifier.height(8.dp))
         GlassButton("Настройки", Modifier.fillMaxWidth(), onClick = onSettings)
     }
@@ -183,8 +219,10 @@ fun CalendarFrame(
     title: String,
     ym: YearMonth,
     onYm: (YearMonth) -> Unit,
-    cellOf: (LocalDate) -> Cell,
+    cellOf: (LocalDate) -> Shift,
     onDayClick: ((LocalDate) -> Unit)?,
+    s: Settings,
+    legend: List<Shift>,
     bottom: @Composable ColumnScope.() -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
@@ -231,6 +269,16 @@ fun CalendarFrame(
                 },
                 label = "month"
             ) { m -> MonthGrid(m, cellOf, onDayClick) }
+            if (legend.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass().padding(10.dp)) {
+                    legend.forEach {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(colorOf(it)))
+                            Text("  ${it.title}: ${s.timeOf(it)}", fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -252,8 +300,8 @@ fun CalendarFrame(
 }
 
 @Composable
-fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Cell, onDayClick: ((LocalDate) -> Unit)?) {
-    val today = LocalDate.now()
+fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Shift, onDayClick: ((LocalDate) -> Unit)?) {
+    val today = LocalToday.current
     val gridStart = ym.atDay(1).minusDays((ym.atDay(1).dayOfWeek.value - 1).toLong())
     Column(Modifier.fillMaxWidth()) {
         for (r in 0 until 6) {
@@ -306,60 +354,46 @@ fun MonthPicker(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -
 @Composable
 fun RowScope.DayCell(
     day: Int,
-    cell: Cell,
+    cell: Shift,
     isToday: Boolean,
     inMonth: Boolean,
     onClick: (() -> Unit)? = null,
     holiday: Boolean = false
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val bg = when (cell) {
-        Cell.DAY -> DAY_COLOR
-        Cell.NIGHT -> NIGHT_COLOR
-        Cell.OFF -> Color.White.copy(alpha = 0.35f)
-    }
-    val ink = when (cell) {
-        Cell.DAY -> DAY_INK
-        Cell.NIGHT -> NIGHT_INK
-        Cell.OFF -> INK.copy(alpha = 0.7f)
-    }
-    val base = Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
-        .alpha(if (inMonth) 1f else 0.4f)
-        .clip(shape).background(bg)
-        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-        .then(if (holiday) Modifier.border(3.5.dp, GOLD, shape) else Modifier)
-        .then(
-            if (isToday && inMonth) {
-                if (holiday) Modifier.padding(4.5.dp).border(1.5.dp, Color.Black, shape)
-                else Modifier.border(2.dp, Color.Black, shape)
-            } else Modifier
-        )
-    if (holiday) {
-        Box(base) {
-            Text(
-                day.toString(), Modifier.align(Alignment.TopCenter).padding(top = 2.dp),
-                color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp
-            )
-            Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = 16.sp)
-            when (cell) {
-                Cell.DAY -> SunIcon(11.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
-                Cell.NIGHT -> MoonIcon(11.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
-                Cell.OFF -> {}
-            }
+    val ink = inkOf(cell)
+    Box(
+        Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
+            .alpha(if (inMonth) 1f else 0.4f)
+            .clip(shape).background(colorOf(cell))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+    ) {
+        if (holiday) Box(Modifier.matchParentSize().border(3.5.dp, GOLD, shape))
+        if (isToday && inMonth) {
+            val (outer, inner) = todayRing(cell)
+            val gap = if (holiday) 3.5.dp else 0.dp
+            Box(Modifier.matchParentSize().padding(gap).border(3.dp, outer, RoundedCornerShape(8.dp)))
+            Box(Modifier.matchParentSize().padding(gap + 3.dp).border(1.dp, inner, RoundedCornerShape(6.dp)))
         }
-    } else {
-        Column(
-            base,
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(day.toString(), color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            when (cell) {
-                Cell.DAY -> SunIcon(14.dp, ink, Modifier.padding(top = 3.dp))
-                Cell.NIGHT -> MoonIcon(14.dp, ink, Modifier.padding(top = 3.dp))
-                Cell.OFF -> Spacer(Modifier.height(17.dp))
-            }
-        }
+        val numberPlace = if (holiday) Modifier.align(Alignment.TopCenter).padding(top = 3.dp)
+        else if (cell == Shift.OFF) Modifier.align(Alignment.Center)
+        else Modifier.align(Alignment.TopCenter).padding(top = 7.dp)
+        Text(day.toString(), numberPlace, color = ink, fontWeight = FontWeight.Bold, fontSize = if (holiday) 12.sp else 15.sp)
+        if (holiday) Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = 15.sp)
+        ShiftIcon(cell, if (holiday) 11.dp else 14.dp, ink,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = if (holiday) 4.dp else 7.dp))
+    }
+}
+
+@Composable
+fun ShiftIcon(shift: Shift, size: Dp, color: Color, modifier: Modifier = Modifier) {
+    when (shift) {
+        Shift.DAY -> SunIcon(size, color, modifier)
+        Shift.NIGHT, Shift.NIGHT8 -> MoonIcon(size, color, modifier)
+        Shift.MORNING -> Text("У", modifier, color = color, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+        Shift.EVENING -> Text("В", modifier, color = color, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+        Shift.FULL -> Text("24", modifier, color = color, fontSize = 11.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold)
+        Shift.OFF -> {}
     }
 }
 
@@ -408,40 +442,69 @@ fun GlassSection(title: String, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 fun SchemePicker(s: Settings, onChange: (Settings) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("2/2" to "2/2", "2/3" to "2/3", "2/2/3" to "2/2/3", "custom" to "Своя").forEach { (key, title) ->
+        PRESETS_WORK.forEach { p ->
             FilterChip(
-                selected = s.scheme == key,
-                onClick = { onChange(s.copy(scheme = key, firstShift = 1)) },
-                label = { Text(title) }
+                selected = s.scheme == p.id,
+                onClick = { onChange(s.copy(scheme = p.id, firstShift = 1)) },
+                label = { Text(p.title) }
             )
         }
     }
     if (s.scheme == "custom") {
-        Spacer(Modifier.height(8.dp))
-        Stepper("Рабочих дней подряд", s.customWork, 1..14) { onChange(s.copy(customWork = it, firstShift = 1)) }
-        Stepper("Выходных дней подряд", s.customOff, 1..14) { onChange(s.copy(customOff = it)) }
-    }
-    if (s.scheme == "2/2/3") {
-        Text("2 рабочих — 2 выходных — 3 рабочих — 3 выходных", fontSize = 13.sp, color = HINT)
+        val list = parseBlocks(s.custom)
+        fun set(new: List<Pair<Shift, Int>>) = onChange(s.copy(custom = formatBlocks(new), firstShift = 1))
+        Text("Цикл повторяется по порядку", fontSize = 13.sp, color = HINT)
+        list.forEachIndexed { i, (shift, n) ->
+            var open by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    GlassButton(shift.title, fontSize = 14.sp) { open = true }
+                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        Shift.values().forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text("${option.title} ${s.timeOf(option)}") },
+                                onClick = { set(list.toMutableList().also { it[i] = option to n }); open = false }
+                            )
+                        }
+                    }
+                }
+                GlassButton("−") { if (n > 1) set(list.toMutableList().also { it[i] = shift to n - 1 }) }
+                Text("$n дн.", Modifier.padding(horizontal = 6.dp))
+                GlassButton("+") { if (n < 31) set(list.toMutableList().also { it[i] = shift to n + 1 }) }
+                TextButton(onClick = { if (list.size > 1) set(list.filterIndexed { k, _ -> k != i }) }) { Text("✕") }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        GlassButton("+ Добавить блок", Modifier.fillMaxWidth()) { set(list + (Shift.DAY to 1)) }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TypePicker(s: Settings, onChange: (Settings) -> Unit) {
+    if (!s.usesType) {
+        Text("Типы смен уже заданы в выбранном графике", fontSize = 13.sp, color = HINT)
+        return
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ShiftType.values().forEach { t ->
-            FilterChip(selected = s.type == t, onClick = { onChange(s.copy(type = t)) }, label = { Text(t.title) })
+            FilterChip(selected = s.type == t, onClick = { onChange(s.copy(type = t, firstShift = 1)) }, label = { Text(t.title) })
         }
     }
-    val hint = when (s.type) {
-        ShiftType.DAY -> "Все рабочие смены дневные"
-        ShiftType.NIGHT -> "Все рабочие смены ночные"
-        ShiftType.DAY_NIGHT -> "Рабочие дни чередуются: день, ночь, день…"
-        ShiftType.NIGHT_NIGHT -> "Все рабочие смены ночные"
-        ShiftType.DAY_DAY -> "Все рабочие смены дневные"
+    Text(s.type.hint, fontSize = 13.sp, color = HINT, modifier = Modifier.padding(top = 6.dp))
+}
+
+@Composable
+fun TimeEditor(s: Settings, onChange: (Settings) -> Unit) {
+    s.cycle().filter { it != Shift.OFF }.distinct().forEach { shift ->
+        OutlinedTextField(
+            value = s.timeOf(shift),
+            onValueChange = { onChange(s.copy(times = s.times + (shift to it))) },
+            label = { Text(shift.title) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
-    Text(hint, fontSize = 13.sp, color = HINT, modifier = Modifier.padding(top = 6.dp))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -484,7 +547,7 @@ fun ThemePreview() {
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth()) {
-            listOf(Cell.DAY, Cell.DAY, Cell.OFF, Cell.OFF, Cell.NIGHT, Cell.NIGHT, Cell.OFF)
+            listOf(Shift.DAY, Shift.DAY, Shift.OFF, Shift.OFF, Shift.NIGHT, Shift.NIGHT, Shift.OFF)
                 .forEachIndexed { i, c -> DayCell(i + 1, c, false, true) }
         }
         Spacer(Modifier.height(6.dp))
@@ -536,18 +599,22 @@ fun OnboardingScreen(
     onYm: (YearMonth) -> Unit,
     onFinish: (LocalDate) -> Unit
 ) {
-    var step by remember { mutableStateOf(0) }
-    val picked = remember { mutableStateListOf<LocalDate>() }
-    val need = s.blocks()[0]
+    var step by rememberSaveable { mutableStateOf(0) }
+    val picked = rememberSaveable(saver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<LocalDate>, Long>(
+        save = { list -> list.map { it.toEpochDay() } },
+        restore = { saved -> saved.map { LocalDate.ofEpochDay(it) }.toMutableStateList() }
+    )) { mutableStateListOf<LocalDate>() }
+    val need = s.firstRun()
+    BackHandler(enabled = step > 0) { if (step == 3) picked.clear(); step -= 1 }
 
     when (step) {
         0 -> StepScaffold(0, 4, "Выбери цвет темы", null, { step = 1 }, pinned = { ThemePreview() }) {
             GlassSection("Цвет фона") { ColorPicker(s.bg) { onChange(s.copy(bg = it)) } }
         }
-        1 -> StepScaffold(1, 4, "Твой график", { step = 0 }, { step = 2 }) {
+        1 -> StepScaffold(1, 4, "Твой график", { step = 0 }, { if (need > 0) step = 2 }) {
             GlassSection("Схема работы") { SchemePicker(s, onChange) }
             Text(
-                "Дальше нужно будет отметить $need ${if (need == 1) "рабочий день" else "рабочих дня"} подряд",
+                "Дальше нужно отметить рабочие дни подряд: $need",
                 fontSize = 13.sp, color = HINT, modifier = Modifier.padding(top = 10.dp, start = 4.dp)
             )
         }
@@ -555,16 +622,15 @@ fun OnboardingScreen(
             GlassSection("Как ты работаешь") { TypePicker(s, onChange) }
         }
         else -> {
-            val cellOf: (LocalDate) -> Cell = { d ->
+            val cellOf: (LocalDate) -> Shift = { d ->
                 val idx = picked.sorted().indexOf(d)
-                if (idx < 0) Cell.OFF
-                else if (s.type.pattern[idx % s.type.pattern.size]) Cell.DAY else Cell.NIGHT
+                if (idx < 0) Shift.OFF else s.workShift(idx)
             }
             CalendarFrame(
                 "Отметь первые рабочие смены: ${picked.size} из $need", ym, onYm, cellOf,
                 onDayClick = { d ->
                     if (d in picked) picked.remove(d) else if (picked.size < need) picked.add(d)
-                }
+                }, s = s, legend = emptyList()
             ) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -582,7 +648,7 @@ fun OnboardingScreen(
 @Composable
 fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit, onRedo: () -> Unit) {
     var showPicker by remember { mutableStateOf(false) }
-    val maxFirst = s.blocks()[0]
+    val maxFirst = s.workCount().coerceAtLeast(1)
     val dateText = LocalDate.ofEpochDay(s.startEpochDay)
         .format(DateTimeFormatter.ofPattern("d MMMM yyyy", Locale("ru")))
 
@@ -594,10 +660,11 @@ fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onBack: () -> Unit
 
         GlassSection("График") { SchemePicker(s, onChange) }
         GlassSection("Дата старта цикла") { GlassButton(dateText) { showPicker = true } }
-        GlassSection("Какая по счёту смена в эту дату") {
+        GlassSection("Какая по счёту смена цикла в эту дату") {
             Stepper("Номер смены", s.firstShift.coerceIn(1, maxFirst), 1..maxFirst) { onChange(s.copy(firstShift = it)) }
         }
         GlassSection("Тип смен") { TypePicker(s, onChange) }
+        GlassSection("Время смен") { TimeEditor(s, onChange) }
         GlassSection("Цвет фона") { ColorPicker(s.bg) { onChange(s.copy(bg = it)) } }
         GlassSection("Первичная настройка") {
             GlassButton("Пройти настройку заново", Modifier.fillMaxWidth(), onClick = onRedo)
