@@ -163,7 +163,6 @@ fun App(store: SettingsStore) {
     var ym by rememberSaveable(stateSaver = YM_SAVER) { mutableStateOf(YearMonth.now()) }
     var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(Unit) { while (true) { today = LocalDate.now(); delay(15_000) } }
-    BackHandler(enabled = onboarded && showSettings) { showSettings = false }
     val bg = Color(s.bg)
     val view = LocalView.current
     SideEffect {
@@ -176,6 +175,7 @@ fun App(store: SettingsStore) {
         c.isAppearanceLightNavigationBars = light
     }
     val change: (Settings) -> Unit = { s = it; store.save(it) }
+    BackHandler(enabled = onboarded && showSettings) { showSettings = false }
     var daysOff by remember {
         mutableStateOf(ui.getStringSet("daysOff", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet())
     }
@@ -186,28 +186,42 @@ fun App(store: SettingsStore) {
         else daysOff
         ui.edit().putStringSet("daysOff", daysOff.map { it.toString() }.toSet()).apply()
     }
+    // для какого графика уже отмечены смены
+    var pickedFor by remember {
+        mutableStateOf(ui.getString("pickedFor", null)
+            ?: signature(s).also { ui.edit().putString("pickedFor", it).apply() })
+    }
+    val finish: (LocalDate) -> Unit = { start ->
+        change(s.copy(startEpochDay = start.toEpochDay(), firstShift = 1))
+        pickedFor = signature(s)
+        ui.edit().putBoolean("onboarded", true).putString("pickedFor", pickedFor).apply()
+        ym = YearMonth.from(start)
+        onboarded = true
+    }
     CompositionLocalProvider(LocalContentColor provides INK, LocalToday provides today,
         LocalDaysOff provides if (onboarded) daysOff else emptySet()) {
         Box(Modifier.fillMaxSize().background(bg)) {
             if (!onboarded) {
-                OnboardingScreen(s, change, ym, { ym = it }) { start ->
-                    change(s.copy(startEpochDay = start.toEpochDay(), firstShift = 1))
-                    ui.edit().putBoolean("onboarded", true).apply()
-                    ym = YearMonth.from(start)
-                    onboarded = true
-                }
+                OnboardingScreen(s, change, ym, { ym = it }, onFinish = finish)
             } else if (showSettings) {
                 SettingsScreen(s, change, onBack = { showSettings = false }, onRedo = {
                     ui.edit().putBoolean("onboarded", false).apply()
                     showSettings = false
                     onboarded = false
                 })
+            } else if (s.scheme != "5/2" && signature(s) != pickedFor) {
+                // график сменили — нужно заново отметить смены
+                OnboardingScreen(s, change, ym, { ym = it }, pickOnly = true,
+                    onCancel = { showSettings = true }, onFinish = finish)
             } else {
                 CalendarScreen(s, ym, { ym = it }, toggleDayOff) { showSettings = true }
             }
         }
     }
 }
+
+private fun signature(s: Settings) =
+    "${s.scheme}|${s.type.name}|${if (s.scheme == "custom") s.custom else ""}"
 
 @Composable
 fun GlassButton(text: String, modifier: Modifier = Modifier, fontSize: TextUnit = 16.sp, onClick: () -> Unit) {
@@ -529,6 +543,10 @@ fun SchemePicker(s: Settings, onChange: (Settings) -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TypePicker(s: Settings, onChange: (Settings) -> Unit) {
+    if (s.scheme == "5/2") {
+        Text("Пятидневка: только дневные смены, Пн–Пт", fontSize = 13.sp, color = HINT)
+        return
+    }
     if (!s.usesType) {
         Text("Типы смен уже заданы в выбранном графике", fontSize = 13.sp, color = HINT)
         return
@@ -619,6 +637,7 @@ fun StepScaffold(
     title: String,
     onBack: (() -> Unit)?,
     onNext: () -> Unit,
+    nextText: String = "Далее",
     pinned: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -637,7 +656,7 @@ fun StepScaffold(
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onBack != null) GlassButton("Назад", Modifier.weight(1f), onClick = onBack)
-            GlassButton("Далее", Modifier.weight(1f), onClick = onNext)
+            GlassButton(nextText, Modifier.weight(1f), onClick = onNext)
         }
     }
 }
@@ -648,15 +667,21 @@ fun OnboardingScreen(
     onChange: (Settings) -> Unit,
     ym: YearMonth,
     onYm: (YearMonth) -> Unit,
+    pickOnly: Boolean = false,
+    onCancel: () -> Unit = {},
     onFinish: (LocalDate) -> Unit
 ) {
-    var step by rememberSaveable { mutableStateOf(0) }
+    var step by rememberSaveable { mutableStateOf(if (pickOnly) 2 else 0) }
     val picked = rememberSaveable(saver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<LocalDate>, Long>(
         save = { list -> list.map { it.toEpochDay() } },
         restore = { saved -> saved.map { LocalDate.ofEpochDay(it) }.toMutableStateList() }
     )) { mutableStateListOf<LocalDate>() }
     val need = s.firstRun()
-    BackHandler(enabled = step > 0) { if (step == 3) picked.clear(); step -= 1 }
+    BackHandler(enabled = step > 0) {
+        if (step == 3) { picked.clear(); step = 2 }
+        else if (pickOnly) onCancel()
+        else step -= 1
+    }
 
     when (step) {
         0 -> StepScaffold(0, 4, "Выбери цвет темы", null, { step = 1 }, pinned = { ThemePreview() }) {
@@ -669,7 +694,7 @@ fun OnboardingScreen(
                 fontSize = 13.sp, color = HINT, modifier = Modifier.padding(top = 10.dp, start = 4.dp)
             )
         }
-        2 -> StepScaffold(2, 4, "Тип смен", { step = 1 }, { if (s.scheme == "5/2") onFinish(LocalDate.now()) else { picked.clear(); step = 3 } }) {
+        2 -> StepScaffold(2, 4, "Тип смен", { if (pickOnly) onCancel() else step = 1 }, { if (s.scheme == "5/2") onFinish(LocalDate.now()) else { picked.clear(); step = 3 } }) {
             GlassSection("Как ты работаешь") { TypePicker(s, onChange) }
         }
         else -> {
@@ -685,7 +710,9 @@ fun OnboardingScreen(
             ) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassButton("Назад", Modifier.weight(1f)) { picked.clear(); step = 2 }
+                    GlassButton("Назад", Modifier.weight(1f)) {
+                        picked.clear(); step = 2
+                    }
                     GlassButton(if (picked.size == need) "Готово" else "Отметь смены", Modifier.weight(1f)) {
                         if (picked.size == need) picked.minOrNull()?.let { onFinish(it) }
                     }
