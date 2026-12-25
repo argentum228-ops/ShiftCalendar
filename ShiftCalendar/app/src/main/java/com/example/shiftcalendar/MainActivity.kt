@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -241,18 +242,79 @@ fun CalendarScreen(
 ) {
     var picking by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = picking) { picking = false }
+    // выходной ставится одним нажатием на смену, повторно так же снимается
+    val pick: ((LocalDate) -> Unit)? = if (!picking) null else ({ d: LocalDate ->
+        if (s.cellFor(d) != Shift.OFF) {
+            onDayOff(d)
+            picking = false
+        }
+    })
     CalendarFrame(
-        if (picking) "Нажми на смену для выходного" else "Календарь смен",
-        ym, onYm, { s.cellFor(it) }, if (picking) onDayOff else null,
-        s, s.cycle().filter { it != Shift.OFF }.distinct()
+        "Календарь смен", ym, onYm, { s.cellFor(it) }, pick,
+        s, s.cycle().filter { it != Shift.OFF }.distinct(),
+        blurred = picking,
+        onCancel = { picking = false },
+        stats = { if (s.scheme == "2/2") HoursStats(s, ym) }
     ) {
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton(if (picking) "Готово" else "Выбрать выходной", Modifier.weight(1f), fontSize = 14.sp) {
-                picking = !picking
-            }
+            GlassButton("Выбрать выходной", Modifier.weight(1f), fontSize = 14.sp) { picking = true }
             GlassButton("Настройки", Modifier.weight(1f), fontSize = 14.sp, onClick = onSettings)
         }
+    }
+}
+
+/** Длительность смены по строке вида "08:00–20:00". */
+fun shiftHours(time: String, fallback: String): Double {
+    fun parse(text: String): Double? {
+        val marks = Regex("(\\d{1,2}):(\\d{2})").findAll(text).toList()
+        if (marks.size != 2) return null
+        val (start, end) = marks.map { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }
+        var minutes = end - start
+        if (minutes <= 0) minutes += 1440
+        return minutes / 60.0
+    }
+    return parse(time) ?: parse(fallback) ?: 0.0
+}
+
+@Composable
+fun HoursStats(s: Settings, ym: YearMonth) {
+    val today = LocalToday.current
+    val daysOff = LocalDaysOff.current
+    // первое число: отработано по сегодня, второе: всего по графику
+    fun count(from: LocalDate, to: LocalDate): Pair<Double, Double> {
+        var worked = 0.0
+        var planned = 0.0
+        var d = from
+        while (!d.isAfter(to)) {
+            val shift = s.cellFor(d)
+            if (shift != Shift.OFF && d.toEpochDay() !in daysOff) {
+                val hours = shiftHours(s.timeOf(shift), shift.time)
+                planned += hours
+                if (!d.isAfter(today)) worked += hours
+            }
+            d = d.plusDays(1)
+        }
+        return worked to planned
+    }
+    val month = remember(s, ym, today, daysOff) { count(ym.atDay(1), ym.atEndOfMonth()) }
+    val year = remember(s, ym.year, today, daysOff) {
+        count(LocalDate.of(ym.year, 1, 1), LocalDate.of(ym.year, 12, 31))
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatBlock("За ${MONTHS[ym.monthValue - 1].lowercase()}", month, Modifier.weight(1f))
+        StatBlock("За ${ym.year} год", year, Modifier.weight(1f))
+    }
+}
+
+@Composable
+fun StatBlock(title: String, hours: Pair<Double, Double>, modifier: Modifier = Modifier) {
+    fun format(v: Double) =
+        if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale("ru"), "%.1f", v)
+    Column(modifier.glass().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, fontSize = 13.sp)
+        Text("${format(hours.first)} ч", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("отработано из ${format(hours.second)} ч", fontSize = 12.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -266,9 +328,14 @@ fun CalendarFrame(
     onDayClick: ((LocalDate) -> Unit)?,
     s: Settings,
     legend: List<Shift>,
+    blurred: Boolean = false,
+    onCancel: () -> Unit = {},
+    stats: @Composable () -> Unit = {},
     bottom: @Composable ColumnScope.() -> Unit
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    // всё, кроме календаря, размывается в режиме выбора выходного
+    val soft = if (blurred) Modifier.blur(10.dp).alpha(0.45f) else Modifier
 
     Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 36.dp)) {
         Column(
@@ -292,7 +359,7 @@ fun CalendarFrame(
                 }
                 .verticalScroll(rememberScrollState())
         ) {
-            Box(Modifier.fillMaxWidth().glass().padding(vertical = 12.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Box(soft.fillMaxWidth().glass().padding(vertical = 12.dp, horizontal = 8.dp), contentAlignment = Alignment.Center) {
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(10.dp))
@@ -313,7 +380,7 @@ fun CalendarFrame(
                 label = "month"
             ) { m -> MonthGrid(m, cellOf, onDayClick) }
             if (legend.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth().padding(top = 8.dp).glass().padding(10.dp)) {
+                Column(soft.fillMaxWidth().padding(top = 8.dp).glass().padding(10.dp)) {
                     legend.forEach {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(12.dp).clip(CircleShape).background(colorOf(it)))
@@ -322,19 +389,25 @@ fun CalendarFrame(
                     }
                 }
             }
+            Box(soft) { stats() }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton("‹", fontSize = 24.sp) { onYm(ym.minusMonths(1)) }
-            Box(
-                Modifier.weight(1f).glass().clickable { showPicker = true }.padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("${MONTHS[ym.monthValue - 1]} ${ym.year}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Box {
+            Column(soft) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton("‹", fontSize = 24.sp) { onYm(ym.minusMonths(1)) }
+                    Box(
+                        Modifier.weight(1f).glass().clickable { showPicker = true }.padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${MONTHS[ym.monthValue - 1]} ${ym.year}", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    }
+                    GlassButton("›", fontSize = 24.sp) { onYm(ym.plusMonths(1)) }
+                }
+                bottom()
             }
-            GlassButton("›", fontSize = 24.sp) { onYm(ym.plusMonths(1)) }
+            if (blurred) Box(Modifier.matchParentSize().clickable { onCancel() })
         }
-        bottom()
     }
 
     if (showPicker) {
