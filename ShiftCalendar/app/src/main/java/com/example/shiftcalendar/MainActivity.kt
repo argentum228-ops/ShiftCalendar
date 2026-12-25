@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
@@ -64,6 +65,34 @@ private val DAY_COLOR = Color(0xFFFFB03B)
 private val DAY_INK = Color(0xFF3B2300)
 private val NIGHT_COLOR = Color(0xFF14224F)
 private val NIGHT_INK = Color(0xFFFFF1C2)
+// Полированное металлическое золото
+private val GOLD = Brush.linearGradient(
+    0.00f to Color(0xFF8C6A12),
+    0.22f to Color(0xFFFFF1A8),
+    0.42f to Color(0xFFC9980F),
+    0.58f to Color(0xFFFFFBE0),
+    0.76f to Color(0xFFB8860B),
+    0.90f to Color(0xFFF2D55C),
+    1.00f to Color(0xFF7A5A0C)
+)
+
+/** Нерабочие праздничные дни Беларуси: фиксированные даты + Радуница. */
+fun isHoliday(d: LocalDate): Boolean {
+    val md = d.monthValue * 100 + d.dayOfMonth
+    if (md in intArrayOf(101, 102, 107, 308, 501, 509, 703, 1107, 1225)) return true
+    return d == radunitsa(d.year)
+}
+
+/** Радуница: 9 дней после православной Пасхи (алгоритм Мееуса, юлианский календарь + 13 дней). */
+fun radunitsa(y: Int): LocalDate {
+    val a = y % 4
+    val b = y % 7
+    val c = y % 19
+    val d = (19 * c + 15) % 30
+    val e = (2 * a + 4 * b - d + 34) % 7
+    val t = d + e + 114
+    return LocalDate.of(y, t / 31, t % 31 + 1).plusDays(22)
+}
 
 private val MONTHS = listOf(
     "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -165,15 +194,19 @@ fun CalendarFrame(
             Modifier.weight(1f)
                 .pointerInput(ym) {
                     var total = 0f
+                    var fired = false
                     detectHorizontalDragGestures(
-                        onDragStart = { total = 0f },
+                        onDragStart = { total = 0f; fired = false },
                         onDragCancel = { total = 0f },
-                        onDragEnd = {
-                            if (total < -120f) onYm(ym.plusMonths(1))
-                            else if (total > 120f) onYm(ym.minusMonths(1))
-                            total = 0f
-                        },
-                        onHorizontalDrag = { _, dx -> total += dx }
+                        onDragEnd = { total = 0f },
+                        onHorizontalDrag = { change, dx ->
+                            total += dx
+                            if (!fired && (total > 40f || total < -40f)) {
+                                fired = true
+                                change.consume()
+                                if (total < 0f) onYm(ym.plusMonths(1)) else onYm(ym.minusMonths(1))
+                            }
+                        }
                     )
                 }
                 .verticalScroll(rememberScrollState())
@@ -193,8 +226,8 @@ fun CalendarFrame(
                 modifier = Modifier.clipToBounds(),
                 transitionSpec = {
                     val dir = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally(tween(300)) { w -> dir * w } + fadeIn(tween(300))) togetherWith
-                        (slideOutHorizontally(tween(300)) { w -> -dir * w } + fadeOut(tween(200)))
+                    (slideInHorizontally(tween(220)) { w -> dir * w } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220)) { w -> -dir * w } + fadeOut(tween(150)))
                 },
                 label = "month"
             ) { m -> MonthGrid(m, cellOf, onDayClick) }
@@ -228,7 +261,7 @@ fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Cell, onDayClick: ((LocalDat
                 for (c in 0..6) {
                     val date = gridStart.plusDays((r * 7 + c).toLong())
                     val click: (() -> Unit)? = if (onDayClick == null) null else ({ onDayClick(date) })
-                    DayCell(date.dayOfMonth, cellOf(date), date == today, date.month == ym.month, click)
+                    DayCell(date.dayOfMonth, cellOf(date), date == today, date.month == ym.month, click, isHoliday(date))
                 }
             }
         }
@@ -271,7 +304,14 @@ fun MonthPicker(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -
 }
 
 @Composable
-fun RowScope.DayCell(day: Int, cell: Cell, isToday: Boolean, inMonth: Boolean, onClick: (() -> Unit)? = null) {
+fun RowScope.DayCell(
+    day: Int,
+    cell: Cell,
+    isToday: Boolean,
+    inMonth: Boolean,
+    onClick: (() -> Unit)? = null,
+    holiday: Boolean = false
+) {
     val shape = RoundedCornerShape(10.dp)
     val bg = when (cell) {
         Cell.DAY -> DAY_COLOR
@@ -283,20 +323,42 @@ fun RowScope.DayCell(day: Int, cell: Cell, isToday: Boolean, inMonth: Boolean, o
         Cell.NIGHT -> NIGHT_INK
         Cell.OFF -> INK.copy(alpha = 0.7f)
     }
-    Column(
-        Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
-            .alpha(if (inMonth) 1f else 0.4f)
-            .clip(shape).background(bg)
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .then(if (isToday && inMonth) Modifier.border(2.dp, Color.Black, shape) else Modifier),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(day.toString(), color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        when (cell) {
-            Cell.DAY -> SunIcon(14.dp, ink, Modifier.padding(top = 3.dp))
-            Cell.NIGHT -> MoonIcon(14.dp, ink, Modifier.padding(top = 3.dp))
-            Cell.OFF -> Spacer(Modifier.height(17.dp))
+    val base = Modifier.weight(1f).aspectRatio(1f).padding(2.dp)
+        .alpha(if (inMonth) 1f else 0.4f)
+        .clip(shape).background(bg)
+        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+        .then(if (holiday) Modifier.border(3.5.dp, GOLD, shape) else Modifier)
+        .then(
+            if (isToday && inMonth) {
+                if (holiday) Modifier.padding(4.5.dp).border(1.5.dp, Color.Black, shape)
+                else Modifier.border(2.dp, Color.Black, shape)
+            } else Modifier
+        )
+    if (holiday) {
+        Box(base) {
+            Text(
+                day.toString(), Modifier.align(Alignment.TopCenter).padding(top = 2.dp),
+                color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp
+            )
+            Text("\uD83C\uDF89", Modifier.align(Alignment.Center), fontSize = 16.sp)
+            when (cell) {
+                Cell.DAY -> SunIcon(11.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
+                Cell.NIGHT -> MoonIcon(11.dp, ink, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
+                Cell.OFF -> {}
+            }
+        }
+    } else {
+        Column(
+            base,
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(day.toString(), color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            when (cell) {
+                Cell.DAY -> SunIcon(14.dp, ink, Modifier.padding(top = 3.dp))
+                Cell.NIGHT -> MoonIcon(14.dp, ink, Modifier.padding(top = 3.dp))
+                Cell.OFF -> Spacer(Modifier.height(17.dp))
+            }
         }
     }
 }
