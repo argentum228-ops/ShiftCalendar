@@ -104,6 +104,13 @@ data class Settings(
 
     fun cellFor(date: LocalDate): Shift {
         val c = cycle()
+        if (scheme == "5/2") {
+            // пятидневка всегда начинается с понедельника
+            val start = LocalDate.ofEpochDay(startEpochDay)
+            val monday = start.minusDays((start.dayOfWeek.value - 1).toLong())
+            val days = ChronoUnit.DAYS.between(monday, date)
+            return c[Math.floorMod(days, c.size.toLong()).toInt()]
+        }
         val anchor = indexOfWork(c, (firstShift - 1).coerceAtLeast(0))
         val diff = ChronoUnit.DAYS.between(LocalDate.ofEpochDay(startEpochDay), date)
         return c[Math.floorMod(diff + anchor, c.size.toLong()).toInt()]
