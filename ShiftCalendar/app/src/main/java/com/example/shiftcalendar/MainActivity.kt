@@ -665,11 +665,11 @@ fun OnboardingScreen(
         1 -> StepScaffold(1, 4, "Твой график", { step = 0 }, { if (need > 0) step = 2 }) {
             GlassSection("Схема работы") { SchemePicker(s, onChange) }
             Text(
-                "Дальше нужно отметить рабочие дни подряд: $need",
+                if (s.scheme == "5/2") "Пн–Пт рабочие, Сб–Вс выходные" else "Дальше нужно отметить рабочие дни подряд: $need",
                 fontSize = 13.sp, color = HINT, modifier = Modifier.padding(top = 10.dp, start = 4.dp)
             )
         }
-        2 -> StepScaffold(2, 4, "Тип смен", { step = 1 }, { picked.clear(); step = 3 }) {
+        2 -> StepScaffold(2, 4, "Тип смен", { step = 1 }, { if (s.scheme == "5/2") onFinish(LocalDate.now()) else { picked.clear(); step = 3 } }) {
             GlassSection("Как ты работаешь") { TypePicker(s, onChange) }
         }
         else -> {
