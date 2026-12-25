@@ -348,7 +348,9 @@ fun MonthGrid(ym: YearMonth, cellOf: (LocalDate) -> Shift, onDayClick: ((LocalDa
     val daysOff = LocalDaysOff.current
     val gridStart = ym.atDay(1).minusDays((ym.atDay(1).dayOfWeek.value - 1).toLong())
     Column(Modifier.fillMaxWidth()) {
-        for (r in 0 until 6) {
+        // только те недели, в которых есть дни этого месяца
+        val rows = (ym.atDay(1).dayOfWeek.value - 1 + ym.lengthOfMonth() + 6) / 7
+        for (r in 0 until rows) {
             Row(Modifier.fillMaxWidth()) {
                 for (c in 0..6) {
                     val date = gridStart.plusDays((r * 7 + c).toLong())
